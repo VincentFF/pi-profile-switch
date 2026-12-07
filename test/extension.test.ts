@@ -341,9 +341,8 @@ describe("startup notifications (add-startup-notifications)", () => {
 		await waitForNotices(ctx);
 		expect(ctx.notifications).toHaveLength(1);
 
-		const prompt = await runBeforeAgentStart(pi, "BASE PROMPT");
-		expect(prompt).toBe("BASE PROMPT");
-		expect(prompt).not.toContain(upgradeAnnouncement.message);
+		// No summary pending: the extension must not override the system prompt at all.
+		expect(await runBeforeAgentStart(pi, "BASE PROMPT")).toBeUndefined();
 	});
 });
 
@@ -374,7 +373,18 @@ describe("pi-profile extension", () => {
 		const withSummary = await runBeforeAgentStart(pi, "BASE");
 		expect(withSummary).toContain("review → impl");
 		// One-shot: the marker was consumed and cleared from the plan file.
-		expect(await runBeforeAgentStart(pi, "BASE")).not.toContain("→");
+		// One-shot, and no override afterwards: later turns keep Pi's own prompt (and its section deltas).
+		expect(await runBeforeAgentStart(pi, "BASE")).toBeUndefined();
+	});
+
+	it("does not override the system prompt when no switch summary is pending", async () => {
+		await writeLaunchPlan({ profile: "review", source: "global" });
+		const pi = fakePi();
+		piProfileExtension(pi as never);
+		await fireSessionStart(pi, "startup");
+
+		expect(await runBeforeAgentStart(pi, "BASE")).toBeUndefined();
+		expect(await runBeforeAgentStart(pi, "BASE")).toBeUndefined();
 	});
 
 	it("registers the /profile command naming the accepted subcommand set", async () => {
