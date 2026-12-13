@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.1](https://github.com/VincentFF/pi-profile-switch/compare/v0.16.0...v0.16.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **extension:** stop forcing the system prompt when no switch summary is pending ([#89](https://github.com/VincentFF/pi-profile-switch/issues/89)) ([e2fe97d](https://github.com/VincentFF/pi-profile-switch/commit/e2fe97d055b38c8822276828b5419f8cfced2886))
+
 ## [0.16.0](https://github.com/VincentFF/pi-profile-switch/compare/v0.15.0...v0.16.0) (2026-10-09)
 
 
