@@ -5,25 +5,35 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as initialProfile from "../src/launcher/initial-profile.ts";
 import * as jsonFile from "../src/json-file.ts";
+import * as startupNotifier from "../src/startup-notifier.ts";
 import piProfileExtension from "../extensions/pi-profile/index.ts";
 
 let root: string;
 let savedAgentDir: string | undefined;
 let savedSwitchDir: string | undefined;
 let savedHome: string | undefined;
+let savedOffline: string | undefined;
+const realRunStartupNotifications = startupNotifier.runStartupNotifications;
 
 beforeEach(async () => {
+	vi.spyOn(startupNotifier, "runStartupNotifications").mockResolvedValue(undefined);
 	root = await mkdtemp(path.join(tmpdir(), "pi-profile-ext-"));
 	savedAgentDir = process.env.PI_CODING_AGENT_DIR;
 	savedSwitchDir = process.env.PI_PROFILE_SWITCH_DIR;
 	savedHome = process.env.HOME;
+	savedOffline = process.env.PI_OFFLINE;
+	process.env.PI_OFFLINE = "1";
 	process.env.PI_CODING_AGENT_DIR = root;
 	process.env.PI_PROFILE_SWITCH_DIR = root;
 	process.env.HOME = root;
 });
 
 afterEach(async () => {
+	// Session start launches notices in the background; finish their writes before cleanup.
+	await Promise.all(vi.mocked(startupNotifier.runStartupNotifications).mock.results.map((result) => result.value));
 	vi.restoreAllMocks();
+	if (savedOffline === undefined) delete process.env.PI_OFFLINE;
+	else process.env.PI_OFFLINE = savedOffline;
 	if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 	else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
 	if (savedSwitchDir === undefined) delete process.env.PI_PROFILE_SWITCH_DIR;
@@ -143,7 +153,11 @@ async function writeGlobalProfiles(profiles: Record<string, unknown>): Promise<v
 
 async function fireSessionStart(pi: FakePi, reason = "startup", ctx?: ReturnType<typeof fakeCtx>): Promise<void> {
 	const handler = pi.handlers.get("session_start")?.[0];
+	const notifier = vi.mocked(startupNotifier.runStartupNotifications);
+	const previousCalls = notifier.mock.calls.length;
 	await handler?.({ reason } as never, (ctx ?? fakeCtx()) as never);
+	// readOwnVersion runs asynchronously before the notification function is called.
+	if (reason === "startup") await vi.waitFor(() => expect(notifier).toHaveBeenCalledTimes(previousCalls + 1));
 }
 
 /** Lets the un-awaited startup-notifier job (fs-bound, no network with a
@@ -189,16 +203,8 @@ async function runBeforeAgentStart(pi: FakePi, systemPrompt: string): Promise<st
 describe("startup notifications (add-startup-notifications)", () => {
 	const ownVersion = JSON.parse(readFileSync(path.resolve("package.json"), "utf8")).version as string;
 	const newerTarget = "99.0.0";
-	let savedOffline: string | undefined;
-
 	beforeEach(() => {
-		savedOffline = process.env.PI_OFFLINE;
-		process.env.PI_OFFLINE = "1"; // never touch the network in unit tests
-	});
-
-	afterEach(() => {
-		if (savedOffline === undefined) delete process.env.PI_OFFLINE;
-		else process.env.PI_OFFLINE = savedOffline;
+		vi.mocked(startupNotifier.runStartupNotifications).mockImplementation(realRunStartupNotifications);
 	});
 
 	interface AnnouncementSeed {
@@ -247,6 +253,25 @@ describe("startup notifications (add-startup-notifications)", () => {
 		expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
 		requiresUpgrade: true,
 	};
+
+	it("does not block session start while the notification job is running", async () => {
+		await writeLaunchPlan({ profile: "review", source: "global" });
+		let release!: () => void;
+		const pending = new Promise<void>((resolve) => { release = resolve; });
+		const notifier = vi.mocked(startupNotifier.runStartupNotifications).mockReturnValue(pending);
+		const pi = fakePi();
+		piProfileExtension(pi as never);
+		let finished = false;
+		const handler = pi.handlers.get("session_start")?.[0];
+		const start = Promise.resolve(handler?.({ reason: "startup" } as never, fakeCtx() as never)).then(() => { finished = true; });
+		try {
+			await vi.waitFor(() => expect(notifier).toHaveBeenCalledOnce());
+			expect(finished).toBe(true);
+		} finally {
+			release();
+			await start;
+		}
+	});
 
 	it("displays an eligible cached notice through the TUI on initial session start", async () => {
 		await writeLaunchPlan({ profile: "review", source: "global" });
@@ -358,8 +383,7 @@ describe("pi-profile extension", () => {
 			statuses[k] = v;
 		};
 
-		const handler = pi.handlers.get("session_start")?.[0];
-		await handler?.({ reason: "startup" } as never, ctx as never);
+		await fireSessionStart(pi, "startup", ctx);
 
 		expect(statuses.profile).toBe("profile: review");
 	});
