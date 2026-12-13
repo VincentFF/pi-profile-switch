@@ -163,12 +163,13 @@ export default function piProfileExtension(pi: ExtensionAPI): void {
 		}
 	});
 
+	// Return a prompt only for the one turn that carries the change summary. Pi treats any returned
+	// `systemPrompt` as a whole-prompt override, so returning it unchanged on every turn replaced Pi's
+	// incremental prompt-section updates with a frozen render of the full prompt for every request.
 	pi.on("before_agent_start", async (event) => {
-		let systemPrompt = event.systemPrompt;
-		if (pendingSummary !== undefined) {
-			systemPrompt = `${systemPrompt}\n\n[${pendingSummary}]`;
-			pendingSummary = undefined;
-		}
+		if (pendingSummary === undefined) return undefined;
+		const systemPrompt = `${event.systemPrompt}\n\n[${pendingSummary}]`;
+		pendingSummary = undefined;
 		return { systemPrompt };
 	});
 
