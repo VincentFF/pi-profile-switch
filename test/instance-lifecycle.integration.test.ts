@@ -3,7 +3,7 @@ import { lstat, mkdir, readFile, readlink, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { LAUNCHER_BIN as BIN, launcherEnv } from "./helpers/launcher-runner.ts";
+import { LAUNCHER_BIN as BIN, launcherEnv, runLauncherRpc } from "./helpers/launcher-runner.ts";
 import { createPiFixture, launchInstanceDirs, type PiFixture } from "./helpers/pi-fixture.ts";
 import { RpcDriver } from "./helpers/rpc-driver.ts";
 
@@ -63,6 +63,38 @@ describe("instance lifecycle", () => {
 			} finally {
 				await first.close();
 				await second.close();
+			}
+		},
+	);
+
+	it(
+		"marks a launch whose profile was named and records the profile for Pi's real session id",
+		{ timeout: 45_000 },
+		async () => {
+			await writeCatalog({ impl: {} });
+
+			const named = runLauncherRpc(fixture, ["impl", "--", "--mode", "rpc"]);
+			let sessionId: string;
+			try {
+				const state = await named.send({ type: "get_state" });
+				expect(state.success).toBe(true);
+				sessionId = (state.data as { sessionId: string }).sessionId;
+				const [dir] = await launchInstanceDirs(fixture);
+				expect(JSON.parse(await readFile(path.join(dir!, "pi-profile.json"), "utf8")).explicitSelection).toBe(true);
+			} finally {
+				await named.close();
+			}
+			const records = JSON.parse(await readFile(path.join(fixture.profileSwitchDir, "pi-profile-sessions.json"), "utf8"));
+			expect(records.sessions[sessionId].profile).toBe("impl");
+
+			const unnamed = runLauncherRpc(fixture, ["--", "--mode", "rpc"]);
+			try {
+				expect((await unnamed.send({ type: "get_state" })).success).toBe(true);
+				const dirs = await launchInstanceDirs(fixture);
+				const plans = await Promise.all(dirs.map(async (dir) => JSON.parse(await readFile(path.join(dir, "pi-profile.json"), "utf8"))));
+				expect(plans.some((plan) => plan.profile === "default" && plan.explicitSelection === undefined)).toBe(true);
+			} finally {
+				await unnamed.close();
 			}
 		},
 	);

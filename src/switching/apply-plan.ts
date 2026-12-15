@@ -58,6 +58,8 @@ export interface LaunchPlanFile {
 	 *  entry points (codemode / tool_search) if they were natively
 	 *  registered (D4). */
 	mcpGateways?: boolean;
+	/** The launcher was given the profile name: it wins over a resumed session's recorded profile. */
+	explicitSelection?: boolean;
 	switchedFrom?: string;
 	persistSelection?: boolean;
 	clearOverlay?: boolean;
