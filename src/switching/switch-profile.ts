@@ -189,7 +189,14 @@ async function readCurrentPlan(runtimeDir: string): Promise<{ profile?: string; 
 export async function switchProfile(
 	name: string | undefined,
 	deps: SwitchDeps,
-	options?: { reloadCurrent?: boolean; overlay?: RuntimeOverlay | null; clearOverlay?: boolean },
+	options?: {
+		reloadCurrent?: boolean;
+		overlay?: RuntimeOverlay | null;
+		clearOverlay?: boolean;
+		/** Return a reopened session to its recorded profile: no change summary, and the
+		 *  selection's persistence and stored overlay are left as they are. */
+		restore?: boolean;
+	},
 ): Promise<SwitchResult> {
 	const current = await readCurrentPlan(deps.runtimeDir);
 	const target = options?.reloadCurrent === true ? (current.profile ?? name) : name;
@@ -201,6 +208,15 @@ export async function switchProfile(
 	// explicit `null` suppresses (clear/switch), and a plain `/profile reload`
 	// re-applies the stored overlay so runtime and state never diverge.
 	let overlay = options?.overlay;
+	if (overlay === undefined && options?.restore === true) {
+		// The stored overlay belongs to the saved selection: it applies only when
+		// the session's profile is that selection.
+		const currentPlan = await readLaunchPlanFile(deps.runtimeDir);
+		if (currentPlan?.agentDir !== undefined) {
+			const saved = await new RuntimeStateStore(getGlobalStateDir(currentPlan.agentDir)).read();
+			overlay = saved.activeProfile === target ? (saved.overlay ?? null) : null;
+		}
+	}
 	if (overlay === undefined && options?.reloadCurrent === true && current.profile !== undefined) {
 		const currentPlan = await readLaunchPlanFile(deps.runtimeDir);
 		if (currentPlan?.agentDir !== undefined) {
@@ -223,7 +239,7 @@ export async function switchProfile(
 		{ overlay: overlay ?? undefined, liveToolNames: deps.getAllTools().map((tool) => tool.name) },
 	);
 
-	const isSwitch = !options?.reloadCurrent && target !== current.profile;
+	const isSwitch = !options?.reloadCurrent && options?.restore !== true && target !== current.profile;
 	// Carry the pre-switch resolved sets into the new plan for status deltas.
 	const previousPlan = await readLaunchPlanFile(deps.runtimeDir);
 	const previousResolved =
@@ -274,7 +290,7 @@ export async function switchProfile(
 				...(isSwitch && current.profile !== undefined ? { switchedFrom: current.profile } : {}),
 				// `/profile use` persists; `/profile reload` keeps the current
 				// profile's existing persistence (launch selections stay transient).
-				persistSelection: options?.reloadCurrent === true ? current.persistSelection : true,
+				persistSelection: options?.reloadCurrent === true || options?.restore === true ? current.persistSelection : true,
 				// A switch discards the previous profile's overlay; the post-reload
 				// instance drops it from the state file. Customize/reset manage the
 				// overlay directly and never set this.

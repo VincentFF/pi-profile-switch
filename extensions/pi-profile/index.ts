@@ -17,6 +17,7 @@ import { buildStatusReport, formatStatusMarkdown } from "../../src/switching/sta
 import { observeSubagentExtension } from "../../src/switching/subagent-observation.ts";
 import { switchProfile, type SwitchDeps } from "../../src/switching/switch-profile.ts";
 import { getGlobalStateDir, getProfileSwitchDir } from "../../src/workspace.ts";
+import { SessionRecordStore } from "../../src/session-record-store.ts";
 
 /**
  * pi-profile extension entry.
@@ -131,11 +132,60 @@ function reportActivationFailure(
 	process.stderr.write(`pi-profile: ${message}\n`);
 }
 
+/** Pi's id for the session that just started, or undefined when the context does not expose one. */
+function sessionIdOf(ctx: unknown): string | undefined {
+	try {
+		const id = (ctx as { sessionManager?: { getSessionId?: () => string } }).sessionManager?.getSessionId?.();
+		return typeof id === "string" && id !== "" ? id : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export default function piProfileExtension(pi: ExtensionAPI): void {
 	const runtimeDir = process.env.PI_CODING_AGENT_DIR;
 	if (runtimeDir === undefined) return;
 
 	let pendingSummary: string | undefined;
+	/** Profile this instance queued for `/profile restore`; the subcommand accepts nothing else. */
+	let pendingRestore: string | undefined;
+	const sessionRecords = new SessionRecordStore(getProfileSwitchDir());
+
+	/**
+	 * Records the active profile for the session, or returns a reopened session
+	 * to the profile it last ran with. A reopened session is one with a record
+	 * that starts on launch (`--resume`, `--continue`, `--session`) without a
+	 * profile named on the command line, or through Pi's own resume. Restoring
+	 * needs a reload, which only a command context offers, so it is queued as
+	 * this extension's own command; outside the TUI the user is told instead.
+	 * Best-effort: failures never block the session.
+	 */
+	async function recordOrRestore(
+		reason: string,
+		ctx: { mode?: string; hasUI?: boolean },
+		plan: { profile: string; explicitSelection?: boolean } | undefined,
+		surface: NoticeSurface,
+	): Promise<void> {
+		const sessionId = sessionIdOf(ctx);
+		if (sessionId === undefined || plan === undefined) return;
+		try {
+			const recorded = await sessionRecords.get(sessionId);
+			const reopened = reason === "resume" || (reason === "startup" && plan.explicitSelection !== true);
+			if (recorded !== undefined && recorded !== plan.profile && reopened) {
+				if (ctx.mode === "tui" && ctx.hasUI === true) {
+					pendingRestore = recorded;
+					// Dispatched as a command, not a prompt: nothing reaches the model or the session.
+					pi.sendUserMessage(`/profile restore ${recorded}`, { expandPromptTemplates: true });
+				} else {
+					surface.display(`this session last ran with profile "${recorded}" (active: "${plan.profile}"); start it with \`pi-profile ${recorded}\` to use that profile`, "info");
+				}
+				return; // the record keeps the session's profile until it is active again
+			}
+			await sessionRecords.record(sessionId, plan.profile);
+		} catch {
+			// Best-effort: the record must never block a session.
+		}
+	}
 
 	pi.on("session_start", async (event, ctx) => {
 		// Capture the notice surface synchronously: pi may replace the session
@@ -158,6 +208,7 @@ export default function piProfileExtension(pi: ExtensionAPI): void {
 			},
 		});
 		pendingSummary = result.summary;
+		await recordOrRestore(event.reason, ctx, plan, noticeSurface);
 		if (event.reason === "startup") {
 			void startStartupNotices(noticeSurface);
 		}
@@ -203,7 +254,9 @@ export default function piProfileExtension(pi: ExtensionAPI): void {
 				notify("usage: /profile use <name>", "error");
 				return;
 			}
-			if (subcommand !== "" && !["use", "reload", "status", "overlay"].includes(subcommand)) {
+			// `restore` is internal: accepted only for the restore this instance queued.
+			const queuedRestore = subcommand === "restore" && rest.length === 1 && rest[0] === pendingRestore;
+			if (subcommand !== "" && !queuedRestore && !["use", "reload", "status", "overlay"].includes(subcommand)) {
 				notify(usage, "error");
 				return;
 			}
@@ -238,6 +291,14 @@ export default function piProfileExtension(pi: ExtensionAPI): void {
 					await notifySwitchWarnings(result);
 					setProfileStatus(ui, result.profile);
 					notify(`profile active: ${result.profile}`, "info");
+					return;
+				}
+				if (queuedRestore) {
+					pendingRestore = undefined;
+					const result = await switchProfile(rest[0], deps, { restore: true });
+					await notifySwitchWarnings(result);
+					setProfileStatus(ui, result.profile);
+					notify(`profile restored for this session: ${result.profile}`, "info");
 					return;
 				}
 				if (subcommand === "reload") {

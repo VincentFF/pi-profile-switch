@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as initialProfile from "../src/launcher/initial-profile.ts";
 import * as jsonFile from "../src/json-file.ts";
 import * as startupNotifier from "../src/startup-notifier.ts";
+import * as switching from "../src/switching/switch-profile.ts";
+import { SessionRecordStore } from "../src/session-record-store.ts";
 import piProfileExtension from "../extensions/pi-profile/index.ts";
 
 let root: string;
@@ -49,6 +51,8 @@ interface FakePi {
 	events: { on(event: string, handler: unknown): void; emit(event: string, data: unknown): void };
 	activeTools: string[];
 	sentMessages: Array<{ customType: string; content: unknown; display?: boolean; details?: unknown }>;
+	userMessages: Array<{ content: unknown; options?: unknown }>;
+	sendUserMessage(content: unknown, options?: unknown): void;
 	on(event: string, handler: (...args: never[]) => unknown): void;
 	registerCommand(name: string, def: { description: string; handler: (...args: never[]) => unknown }): void;
 	getAllTools(): Array<{ name: string }>;
@@ -66,6 +70,10 @@ function fakePi(): FakePi {
 		events: { on() {}, emit() {} },
 		activeTools: [],
 		sentMessages: [],
+		userMessages: [],
+		sendUserMessage(content, options) {
+			pi.userMessages.push({ content, options });
+		},
 		on(event, handler) {
 			handlers.set(event, [...(handlers.get(event) ?? []), handler]);
 		},
@@ -95,6 +103,8 @@ function fakeCtx(options?: {
 	staleUi?: boolean;
 	/** No UI surface at all (non-interactive modes). */
 	uiAbsent?: boolean;
+	/** Pi's session id; omitted, the context has no session manager. */
+	sessionId?: string;
 }) {
 	const notifications: Array<{ message: string; level: string }> = [];
 	const selectCalls: Array<{ title: string; options: string[] }> = [];
@@ -125,6 +135,7 @@ function fakeCtx(options?: {
 		},
 		hasUI: options?.hasUI ?? false,
 		mode: options?.mode ?? "tui",
+		...(options?.sessionId !== undefined ? { sessionManager: { getSessionId: () => options.sessionId } } : {}),
 		isIdle: () => true,
 		waitForIdle: async () => {},
 		reload: async () => {
@@ -847,6 +858,110 @@ describe("pi-profile extension", () => {
 	});
 });
 
+
+describe("session record and restore on resume", () => {
+	const store = () => new SessionRecordStore(root);
+	const plan = (extra?: Record<string, unknown>) => ({ profile: "review", source: "global", agentDir: root, ...extra });
+
+	it("records the active profile for a new session", async () => {
+		await writeLaunchPlan(plan());
+		const pi = fakePi();
+		piProfileExtension(pi as never);
+
+		await fireSessionStart(pi, "startup", fakeCtx({ hasUI: true, sessionId: "s1" }));
+
+		expect(await store().get("s1")).toBe("review");
+		expect(pi.userMessages).toEqual([]);
+	});
+
+	it("returns a reopened session to its recorded profile as a command, without a prompt", async () => {
+		await store().record("s1", "impl");
+		await writeLaunchPlan(plan());
+		const pi = fakePi();
+		piProfileExtension(pi as never);
+
+		await fireSessionStart(pi, "startup", fakeCtx({ hasUI: true, sessionId: "s1" }));
+
+		expect(pi.userMessages).toEqual([{ content: "/profile restore impl", options: { expandPromptTemplates: true } }]);
+		expect(await store().get("s1")).toBe("impl");
+	});
+
+	it("a profile named at launch wins over the record and becomes the session's profile", async () => {
+		await store().record("s1", "impl");
+		await writeLaunchPlan(plan({ explicitSelection: true }));
+		const pi = fakePi();
+		piProfileExtension(pi as never);
+
+		await fireSessionStart(pi, "startup", fakeCtx({ hasUI: true, sessionId: "s1" }));
+
+		expect(pi.userMessages).toEqual([]);
+		expect(await store().get("s1")).toBe("review");
+	});
+
+	it("Pi's own resume restores the reopened session's profile even after a named launch", async () => {
+		await store().record("s2", "impl");
+		await writeLaunchPlan(plan({ explicitSelection: true }));
+		const pi = fakePi();
+		piProfileExtension(pi as never);
+
+		await fireSessionStart(pi, "resume", fakeCtx({ hasUI: true, sessionId: "s2" }));
+
+		expect(pi.userMessages).toEqual([{ content: "/profile restore impl", options: { expandPromptTemplates: true } }]);
+	});
+
+	it("outside the TUI only names the recorded profile and keeps the record", async () => {
+		await store().record("s1", "impl");
+		await writeLaunchPlan(plan());
+		const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+		const pi = fakePi();
+		piProfileExtension(pi as never);
+
+		await fireSessionStart(pi, "startup", fakeCtx({ mode: "print", uiAbsent: true, sessionId: "s1" }));
+
+		expect(pi.userMessages).toEqual([]);
+		expect(stderr.mock.calls.some(([text]) => String(text).includes('last ran with profile "impl"'))).toBe(true);
+		expect(await store().get("s1")).toBe("impl");
+	});
+
+	it.each(["reload", "new", "fork"])("%s records the active profile without restoring", async (reason) => {
+		await store().record("s1", "impl");
+		await writeLaunchPlan(plan());
+		const pi = fakePi();
+		piProfileExtension(pi as never);
+
+		await fireSessionStart(pi, reason, fakeCtx({ hasUI: true, sessionId: "s1" }));
+
+		expect(pi.userMessages).toEqual([]);
+		expect(await store().get("s1")).toBe("review");
+	});
+
+	it("/profile restore runs only the restore this instance queued", async () => {
+		const switchSpy = vi.spyOn(switching, "switchProfile").mockResolvedValue({ profile: "impl", warnings: [] });
+		await store().record("s1", "impl");
+		await writeLaunchPlan(plan());
+		const pi = fakePi();
+		piProfileExtension(pi as never);
+		const command = pi.commands.get("profile")!;
+
+		const early = fakeCtx({ hasUI: true });
+		await command.handler("restore impl" as never, early as never);
+		expect(early.notifications.some((entry) => entry.level === "error" && entry.message.includes("usage"))).toBe(true);
+		expect(switchSpy).not.toHaveBeenCalled();
+
+		await fireSessionStart(pi, "startup", fakeCtx({ hasUI: true, sessionId: "s1" }));
+		const other = fakeCtx({ hasUI: true });
+		await command.handler("restore review" as never, other as never);
+		expect(switchSpy).not.toHaveBeenCalled();
+
+		const ctx = fakeCtx({ hasUI: true });
+		await command.handler("restore impl" as never, ctx as never);
+		expect(switchSpy).toHaveBeenCalledTimes(1);
+		expect(switchSpy.mock.calls[0]![0]).toBe("impl");
+		expect(switchSpy.mock.calls[0]![2]).toEqual({ restore: true });
+		await command.handler("restore impl" as never, fakeCtx({ hasUI: true }) as never);
+		expect(switchSpy).toHaveBeenCalledTimes(1);
+	});
+});
 
 describe("unavailable listing and diagnostic status", () => {
 	it("lists unavailable definitions and filename diagnostics in displayed and structured payloads", async () => {
