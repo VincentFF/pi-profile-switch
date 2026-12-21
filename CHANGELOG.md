@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/VincentFF/pi-profile-switch/compare/v0.16.1...v0.17.0) (2026-12-21)
+
+
+### Features
+
+* **session:** return a resumed session to the profile it last ran with ([#92](https://github.com/VincentFF/pi-profile-switch/issues/92)) ([e47cd86](https://github.com/VincentFF/pi-profile-switch/commit/e47cd86251776165ff4beed2b2ed74d301873bb9))
+
 ## [0.16.1](https://github.com/VincentFF/pi-profile-switch/compare/v0.16.0...v0.16.1) (2026-12-13)
 
 
