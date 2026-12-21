@@ -27,6 +27,18 @@ describe("session record", () => {
 		expect(await store.get("s3")).toBeUndefined();
 	});
 
+	it("serializes concurrent writes without losing either session", async () => {
+		const store = new SessionRecordStore(dir);
+
+		await Promise.all([
+			store.record("s1", "review"),
+			store.record("s2", "impl"),
+		]);
+
+		expect(await store.get("s1")).toBe("review");
+		expect(await store.get("s2")).toBe("impl");
+	});
+
 	it("is private to the user", async () => {
 		await new SessionRecordStore(dir).record("s1", "review");
 
