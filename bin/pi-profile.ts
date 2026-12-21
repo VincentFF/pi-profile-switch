@@ -81,7 +81,12 @@ try {
 	for (const warning of sweep.warnings) {
 		warn(warning);
 	}
-	const generated = await generateRuntimeDir(plan, { agentDir, discovery, projectDir });
+	const generated = await generateRuntimeDir(plan, {
+		agentDir,
+		discovery,
+		projectDir,
+		...(args.profile !== undefined ? { planExtras: { explicitSelection: true } } : {}),
+	});
 	const materialized = await readLaunchPlanFile(generated.runtimeDir);
 	for (const warning of generated.warnings) {
 		warn(warning, materialized?.diagnostics?.find((issue) => issue.message === warning));

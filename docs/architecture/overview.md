@@ -79,6 +79,7 @@ The `default` profile generates no filtering at all: settings are a verbatim cop
 | `json-file.ts` | Shared JSON reading for file-backed stores |
 | `settings-generator.ts` | `generateRuntimeDir(plan, options)` (launcher, creates the directory) and `writeRuntimeFiles(runtimeDir, plan, options)` (in-session, rewrites in place) → generated files + symlink set + `{ PI_CODING_AGENT_DIR }`. All content (settings, launch plan, MCP snapshot, diagnostics, gateway marker) is prepared in memory before any runtime file is written; `writeRuntimeFiles` returns `{ warnings }` and `generateRuntimeDir` carries them for the launcher's stderr. Declared subagent values are sparsely layered onto the native user settings before writes; see the [launcher contract](../../openspec/specs/launcher/spec.md) |
 | `runtime-state-store.ts` | Reads and writes `pi-profile-state.json` (`activeProfile`, `overlay`) per source scope; the overlay holds up to four disabled-entry lists (skills, extensions, MCP servers, tools) |
+| `session-record-store.ts` | `SessionRecordStore` reads and writes `pi-profile-sessions.json`: Pi session id → last activated profile, newest 1,000 kept, replaced atomically (temporary file and rename, mode 0600); a missing or malformed file reads as empty. Behavior: [Session record and return on reopen](../../openspec/specs/in-session-switch/spec.md) |
 
 ### In-session (inside the pi process)
 
@@ -123,7 +124,8 @@ pi-profile review -- --mode rpc
   ├─ generateRuntimeDir → this run's instance directory (generated files + seed + symlink mirror + env)
   └─ spawnPi: -e <extension> [trust flag] <user args verbatim>
        ├─ Pi loads extensions before native startup model selection
-       └─ the extension reads pi-profile.json at session_start, classifies winning registrations, expands non-MCP tools, retains `builtin:mcp`-owned tools, and applies overlays
+       ├─ the extension reads pi-profile.json at session_start, classifies winning registrations, expands non-MCP tools, retains `builtin:mcp`-owned tools, and applies overlays
+       └─ then records the session's profile, or, for a reopened session recorded with another profile, queues its own `/profile restore <name>` so a command context can switch through the normal snapshot → reload → rollback path ([ADR-0019](../adr/0019-session-record-outside-session-file.md))
 ```
 
 ### In-session switching

@@ -342,6 +342,40 @@ describe("switchProfile", () => {
 		expect((await readPlanFile()).persistSelection).toBe(false);
 	});
 
+	it("restore returns to a profile without a switch marker, and a transient launch stays transient", async () => {
+		await addGlobalSkill(fixture, "alpha-skill");
+		await writeCatalog({ impl: { skills: ["alpha-skill"] } });
+
+		const result = await switchProfile("impl", deps(), { restore: true });
+
+		expect(result.profile).toBe("impl");
+		const plan = await readPlanFile();
+		expect(plan.profile).toBe("impl");
+		expect(plan.switchedFrom).toBeUndefined();
+		expect(plan.persistSelection).toBe(false);
+		expect(plan.clearOverlay).toBeUndefined();
+	});
+
+	it("restore applies the stored overlay only when the saved selection is the restored profile", async () => {
+		await addGlobalSkill(fixture, "alpha-skill");
+		await addGlobalSkill(fixture, "beta-skill");
+		await writeCatalog({ impl: { skills: ["alpha-skill", "beta-skill"] }, other: { skills: ["beta-skill"] } });
+		const state = path.join(fixture.profileSwitchDir, "pi-profile-state.json");
+		const skillsAfterRestore = async (): Promise<string[]> => {
+			await switchProfile("impl", deps(), { restore: true });
+			return JSON.parse(await readFile(path.join(runtimeDir, "settings.json"), "utf8")).skills;
+		};
+		const alpha = path.join(fixture.agentDir, "skills", "alpha-skill", "SKILL.md");
+
+		await writeFile(state, JSON.stringify({ activeProfile: "impl", overlay: { disabledSkills: ["alpha-skill"] } }));
+		expect(await skillsAfterRestore()).not.toContain(alpha);
+
+		await writeFile(state, JSON.stringify({ activeProfile: "other", overlay: { disabledSkills: ["alpha-skill"] } }));
+		expect(await skillsAfterRestore()).toContain(alpha);
+		// The stored selection and overlay are left as they were.
+		expect(JSON.parse(await readFile(state, "utf8"))).toEqual({ activeProfile: "other", overlay: { disabledSkills: ["alpha-skill"] } });
+	});
+
 	it("re-resolves at switch time, so catalog edits are picked up", async () => {
 		await addGlobalSkill(fixture, "alpha-skill");
 		await addGlobalSkill(fixture, "beta-skill");

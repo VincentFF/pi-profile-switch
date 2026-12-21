@@ -10,6 +10,7 @@
 | **Source scope** | Where a profile comes from: `builtin`, `global`, or `project`. Determines which scope its runtime state and edits are written to. | — |
 | **RuntimeOverlay** | A temporary narrowing of the active profile: disables resolved skills, extensions, MCP servers, or tools. Usually just "overlay". | session profile, temporary profile |
 | **Runtime state** | The persisted active-profile selection and overlay. | — |
+| **Session record** | The profile each Pi session last activated, keyed by Pi's session id and kept outside the session file; a reopened session returns to it. | session profile |
 | **Resource** | Anything a profile can reference: a skill, extension, MCP server, or tool. | — |
 | **Project trust** | Pi's trust decision about a project directory; determines whether the project-level catalog and project resources participate in resolution. | — |
 | **pi-mcp-adapter** | Legacy optional Pi package that previously owned MCP server configuration, connections, and credentials. pi-profile-switch now targets Pi's built-in MCP extension and no longer depends on this package. | — |

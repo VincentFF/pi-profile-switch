@@ -41,6 +41,8 @@ pi-profile ask -- --model openai/gpt-5.4
 
 不指定名称时，先使用已信任项目记住的选择，再使用全局记住的选择，最后使用 `default`。命令行指定的 profile 只影响这次启动。
 
+恢复会话（`pi-profile -- --continue`、`--resume`、`--session`，或在 Pi 内使用 `/resume`）时，会话会回到它上次使用的 profile，且不改变记住的选择。命令行指定的 profile 优先，并成为该会话的 profile。在交互式 TUI 之外，pi-profile 只提示该会话上次使用的 profile。
+
 全局 profile 目录为空时，安装或启动会写入初始 [`ask`](examples/ask.json)。它关闭用户级 skills 和 extensions，只保留只读文件工具；MCP servers 仍按 Pi 的配置可用。你可以修改或删除它。
 
 ### 创建与修改 profile

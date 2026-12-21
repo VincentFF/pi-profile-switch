@@ -71,6 +71,8 @@ export interface DiscoveryContext {
 export interface GenerateOptions {
 	/** The user's real agent dir (e.g. ~/.pi/agent). */
 	agentDir: string;
+	/** Extra launch-plan fields; see RuntimeFileOptions.planExtras. */
+	planExtras?: RuntimeFileOptions["planExtras"];
 	/** Optional home dir override (useful for testing). */
 	homeDir?: string;
 	/** Optional trusted project dir. */
@@ -572,8 +574,11 @@ export interface RuntimeFileOptions {
 	 *  `clearOverlay` drops the stored overlay
 	 *  (a profile switch discards the previous profile's overlay).
 	 *  `previousResolved` carries the pre-switch resolved name sets so
-	 *  `/profile status` can report glob deltas (ticket 07). */
+	 *  `/profile status` can report glob deltas (ticket 07).
+	 *  `explicitSelection` marks a launch whose profile was named on the
+	 *  command line, which wins over a resumed session's recorded profile. */
 	planExtras?: {
+		explicitSelection?: boolean;
 		switchedFrom?: string;
 		persistSelection?: boolean;
 		clearOverlay?: boolean;

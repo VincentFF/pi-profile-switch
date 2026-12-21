@@ -41,6 +41,8 @@ pi-profile ask -- --model openai/gpt-5.4
 
 Without a profile name, the launcher tries the trusted project's saved selection, then the global saved selection, then `default`. A profile specified on the command line applies only to that launch.
 
+A resumed session (`pi-profile -- --continue`, `--resume`, `--session`, or `/resume` inside Pi) returns to the profile it last ran with, without changing the saved selection. A profile named on the command line wins and becomes that session's profile. Outside the interactive TUI, pi-profile only names the profile the session last ran with.
+
 When the global profile directory is empty, installation or startup writes the starter [`ask`](examples/ask.json). It disables user-level skills and extensions and keeps only read-only file tools; MCP servers remain available according to Pi's configuration. You can edit or delete it.
 
 ### Create and edit profiles
